@@ -858,20 +858,35 @@ class VideoPlayerCubit extends MediaPlayerCubit<VideoPlayerState> {
 
   @override
   List<String> getSubtitles() {
-    return state.video != null
-        ? videoController?.betterPlayerSubtitlesSourceList
-                .map(_subtitleToString)
-                .toList() ??
-            []
-        : [];
+    if (state.video == null) return [];
+    final sources = videoController?.betterPlayerSubtitlesSourceList ?? [];
+    final captions = state.video!.captions;
+    // Subtitle sources are built from video.captions in the same order,
+    // so the picker can show the caption display labels (which mark
+    // NekoCap tracks). Fall back to the player source names if the two
+    // ever disagree in length.
+    if (sources.length != captions.length) {
+      return sources.map(_subtitleToString).toList();
+    }
+    return captions.map((caption) => caption.displayLabel).toList();
   }
 
   @override
   int selectedSubtitle() {
-    var tracks = getSubtitles();
-    var track = _subtitleToString(videoController?.betterPlayerSubtitlesSource);
-    log.fine("Current subtitle track: $track");
-    return tracks.indexOf(track);
+    final tracks = videoController?.betterPlayerSubtitlesSourceList;
+    final current = videoController?.betterPlayerSubtitlesSource;
+    if (tracks == null || current == null) return -1;
+    // Match by object first: display labels may carry a NekoCap suffix
+    // the player source name does not have.
+    final byObject = tracks.indexOf(current);
+    if (byObject >= 0) return byObject;
+    // Fall back to matching the player source name against the raw
+    // caption labels (display labels may carry a NekoCap suffix).
+    final captions = state.video?.captions ?? [];
+    for (var i = 0; i < captions.length; i++) {
+      if (captions[i].label == current.name) return i;
+    }
+    return -1;
   }
 
   @override

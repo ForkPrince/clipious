@@ -21,12 +21,16 @@ Android client application for [invidious](https://invidious.io), the privacy fo
 ## Custom Features
 
 - **DeArrow improvements**: Normalize video titles and replace more thumbnails
-- **Hide videos**: Hide videos from subscriptions (requires an [invidious fork](https://git.serversmp.xyz/TwintStudio/invidious))
-- **Video Chapters**: Chapter markers with title popup and highlight track in the player (requires an [invidious fork](https://git.serversmp.xyz/TwintStudio/invidious))
 - **Show channel icons on search**: Display channel thumbnails in search results
 - **Add video history on TV**: Browse watched videos from the TV home menu
 - **TV recommendations**: Show recommended videos right in the player
-- **Media in Comments**: Display media (images, audio) within comments (requires an [invidious fork](https://git.serversmp.xyz/TwintStudio/invidious))
+
+### Features exclusive to [TwintStudio/invidious](https://git.serversmp.xyz/TwintStudio/invidious)
+
+- **Hide videos**: Hide videos from subscriptions
+- **Video Chapters**: Chapter markers with title popup and highlight track in the player
+- **Media in Comments**: Display media (images, audio) within comments 
+- **NekoCap captions**: Community captions show in the subtitle picker, marked as NekoCap (requires `nekocap_enabled`)
 
 ### Patches from [Videre](https://github.com/DVBeckwitt/Videre)
 
