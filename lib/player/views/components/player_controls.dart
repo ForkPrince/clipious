@@ -394,9 +394,11 @@ class PlayerControls extends StatelessWidget {
                                 Expanded(
                                     child: GestureDetector(
                                         behavior: HitTestBehavior.translucent,
-                                        onVerticalDragStart: canAdjustBrightness
-                                            ? cubit.startBrightnessAdjustments
-                                            : null,
+                                        onVerticalDragStart:
+                                            canAdjustBrightness
+                                                ? cubit
+                                                    .startBrightnessAdjustments
+                                                : null,
                                         onVerticalDragUpdate:
                                             canAdjustBrightness
                                                 ? (details) {
@@ -423,7 +425,8 @@ class PlayerControls extends StatelessWidget {
                                                 ? cubit.hideControls
                                                 : cubit.showControls,
                                         onDoubleTap:
-                                            playerState.justDoubleTappedSkip
+                                            playerState
+                                                    .justDoubleTappedSkip
                                                 ? null
                                                 : cubit.doubleTapRewind,
                                         child: DoubleTapButton(

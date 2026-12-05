@@ -139,7 +139,8 @@ void main() {
       'http://[invalid',
       '',
     ]) {
-      expect(invidiousImageUrl('https://yt3.ggpht.com/avatar', Server(url: base)),
+      expect(
+          invidiousImageUrl('https://yt3.ggpht.com/avatar', Server(url: base)),
           isNull,
           reason: base);
     }

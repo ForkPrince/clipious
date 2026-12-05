@@ -22,8 +22,7 @@ void main() {
       service = Service();
     });
 
-    test('a stalled lookup returns the un-enriched videos on expiry',
-        () async {
+    test('a stalled lookup returns the un-enriched videos on expiry', () async {
       var requested = 0;
       final stalled = MockClient((request) async {
         requested++;

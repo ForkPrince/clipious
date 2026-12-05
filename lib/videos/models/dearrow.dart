@@ -135,8 +135,8 @@ class DeArrow {
       bool normalizeTitles =
           db.getSettings(dearrowNormalizeTitlesSettingName)?.value == "true";
       final deadline = timeout == null ? null : _EnrichmentDeadline();
-      final pending = _processInChunks(
-          videos, doThumbnails, normalizeTitles, deadline);
+      final pending =
+          _processInChunks(videos, doThumbnails, normalizeTitles, deadline);
       if (deadline == null) return pending;
       return pending.timeout(timeout!, onTimeout: () {
         // Do not start lookups or cache writes for a retired batch.
@@ -149,8 +149,11 @@ class DeArrow {
     }
   }
 
-  static Future<List<Video>> _processInChunks(List<Video> videos,
-      bool doThumbnails, bool normalizeTitles, _EnrichmentDeadline? deadline) async {
+  static Future<List<Video>> _processInChunks(
+      List<Video> videos,
+      bool doThumbnails,
+      bool normalizeTitles,
+      _EnrichmentDeadline? deadline) async {
     List<Video> out = [];
     const chunkSize = 8;
     for (var i = 0; i < videos.length; i += chunkSize) {

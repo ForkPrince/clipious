@@ -34,9 +34,8 @@ class Caption {
   /// label does not already say so. The server does not expose a
   /// "verified" flag in the API captions list, so no verified marker
   /// is shown.
-  String get displayLabel => isNekoCap && !label.contains('NekoCap')
-      ? '$label (NekoCap)'
-      : label;
+  String get displayLabel =>
+      isNekoCap && !label.contains('NekoCap') ? '$label (NekoCap)' : label;
 
   factory Caption.fromJson(Map<String, dynamic> json) =>
       _$CaptionFromJson(json);

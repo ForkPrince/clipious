@@ -729,8 +729,7 @@ class VideoPlayerCubit extends MediaPlayerCubit<VideoPlayerState> {
   Future<void> seek(Duration position) async {
     final controller = videoController;
     final generation = _playbackGeneration;
-    final nativeDuration =
-        controller?.videoPlayerController?.value.duration;
+    final nativeDuration = controller?.videoPlayerController?.value.duration;
     if (nativeDuration == null) {
       // TV remote input can arrive before native source initialization. Apply
       // only the latest position once that source is ready.
