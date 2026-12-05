@@ -7,7 +7,8 @@ import '../videos/models/video.dart';
 var log = Logger('Video post process');
 const privateVideoString = "[Private video]";
 
-Future<List<Video>> postProcessVideos(List<Video> toProcess) async {
+Future<List<Video>> postProcessVideos(List<Video> toProcess,
+    {Duration deArrowTimeout = const Duration(seconds: 10)}) async {
   try {
     int start = DateTime.now().millisecondsSinceEpoch;
     List<Video> videos = toProcess
@@ -15,7 +16,7 @@ Future<List<Video>> postProcessVideos(List<Video> toProcess) async {
         .toList();
 
     videos = await VideoFilter.filterVideos(videos);
-    videos = await DeArrow.processVideos(videos);
+    videos = await DeArrow.processVideos(videos, timeout: deArrowTimeout);
 
     log.fine(
         "Filter + DeArrow took ${DateTime.now().millisecondsSinceEpoch - start}ms for ${toProcess.length} videos");

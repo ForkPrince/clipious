@@ -23,6 +23,7 @@ class CommentsView extends StatelessWidget {
     var locals = AppLocalizations.of(context)!;
     var textTheme = Theme.of(context).textTheme;
     return BlocProvider(
+      key: ValueKey((video.videoId, continuation, source, sortBy)),
       create: (context) => CommentsCubit(CommentsState.init(
           video: video,
           sortBy: sortBy,

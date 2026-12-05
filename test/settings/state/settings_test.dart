@@ -53,6 +53,24 @@ Future<void> main() async {
     }
   });
 
+  test('concurrent subtitle size changes save in order', () async {
+    final first = settingsCubit.changeSubtitleSize(increase: true);
+    final second = settingsCubit.changeSubtitleSize(increase: true);
+    await Future.wait([first, second]);
+    expect(settingsCubit.state.subtitleSize, 16);
+    expect(db.getSettings(subtitleSizeSettingName)?.value, '16.0');
+  });
+
+  test('absolute subtitle size writes keep their order with queued steps',
+      () async {
+    final first = settingsCubit.changeSubtitleSize(increase: true);
+    final absolute = settingsCubit.setSubtitleSize(24);
+    final decrement = settingsCubit.changeSubtitleSize(increase: false);
+    await Future.wait([first, absolute, decrement]);
+    expect(settingsCubit.state.subtitleSize, 23);
+    expect(db.getSettings(subtitleSizeSettingName)?.value, '23.0');
+  });
+
   test('Generic set settings method', () async {
     var setting = db.getSettings('test');
     expect(setting, null);

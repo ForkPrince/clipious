@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:clipious/globals.dart';
@@ -19,6 +20,14 @@ import '../../../videos/models/video.dart';
 import '../../states/audio_player.dart';
 import '../../states/player_controls.dart';
 import '../../states/video_player.dart';
+
+bool _inFullscreenVideo(PlayerState state) =>
+    state.fullScreenState == FullScreenState.fullScreen &&
+    !state.isMini &&
+    !state.isPip &&
+    !state.isAudio &&
+    !state.isHidden &&
+    !state.isClosing;
 
 class PlayerControls extends StatelessWidget {
   final MediaPlayerCubit? mediaPlayerCubit;
@@ -280,16 +289,39 @@ class PlayerControls extends StatelessWidget {
             var canDragToAdjustDeviceSettings = screenControlsEnabled &&
                 playerState.fullScreenState == FullScreenState.fullScreen &&
                 !playerState.displayControls;
+            // Brightness drags only count on a fullscreen video surface:
+            // the app must not hold a brightness override for audio, mini
+            // player, PiP or a hidden/closing player.
+            final fullscreenVideo = context.select(
+              (PlayerCubit cubit) => _inFullscreenVideo(cubit.state),
+            );
+            final canAdjustBrightness =
+                canDragToAdjustDeviceSettings && fullscreenVideo;
             final canDragPlayer =
                 playerState.fullScreenState != FullScreenState.fullScreen &&
                     !playerState.displayControls;
 
-            return BlocListener<PlayerCubit, PlayerState>(
-              listenWhen: (previous, current) =>
-                  previous.mediaEvent != current.mediaEvent,
-              listener: (BuildContext context, state) {
-                cubit.onStreamEvent(state.mediaEvent);
-              },
+            return MultiBlocListener(
+              listeners: [
+                BlocListener<PlayerCubit, PlayerState>(
+                  listenWhen: (previous, current) =>
+                      previous.mediaEvent != current.mediaEvent,
+                  listener: (BuildContext context, state) {
+                    cubit.onStreamEvent(state.mediaEvent);
+                  },
+                ),
+                BlocListener<PlayerCubit, PlayerState>(
+                  listenWhen: (previous, current) =>
+                      _inFullscreenVideo(previous) &&
+                      !_inFullscreenVideo(current),
+                  listener: (_, state) => unawaited(cubit.releaseBrightness()),
+                ),
+                BlocListener<SettingsCubit, SettingsState>(
+                  listenWhen: (previous, current) =>
+                      previous.screenControls && !current.screenControls,
+                  listener: (_, state) => unawaited(cubit.releaseBrightness()),
+                ),
+              ],
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 // Keep the active recognizer until it settles even if controls
@@ -362,24 +394,29 @@ class PlayerControls extends StatelessWidget {
                                 Expanded(
                                     child: GestureDetector(
                                         behavior: HitTestBehavior.translucent,
-                                        onVerticalDragStart:
-                                            canDragToAdjustDeviceSettings
-                                                ? (details) {
-                                                    cubit
-                                                        .startBrightnessAdjustments(
-                                                            details);
-                                                  }
-                                                : null,
+                                        onVerticalDragStart: canAdjustBrightness
+                                            ? cubit.startBrightnessAdjustments
+                                            : null,
                                         onVerticalDragUpdate:
-                                            canDragToAdjustDeviceSettings
+                                            canAdjustBrightness
                                                 ? (details) {
                                                     cubit.updateBrightness(
                                                         details, constraints);
                                                   }
                                                 : null,
-                                        onVerticalDragEnd: (details) {
-                                          cubit.stopBrightnessAdjustments();
-                                        },
+                                        // Outside fullscreen, let the outer
+                                        // player drag recognizer own this drag.
+                                        onVerticalDragEnd: playerState
+                                                    .fullScreenState ==
+                                                FullScreenState.fullScreen
+                                            ? (_) => cubit
+                                                .stopBrightnessAdjustments()
+                                            : null,
+                                        onVerticalDragCancel:
+                                            canAdjustBrightness
+                                                ? cubit
+                                                    .stopBrightnessAdjustments
+                                                : null,
                                         onTap: playerState.justDoubleTappedSkip
                                             ? cubit.doubleTapRewind
                                             : playerState.displayControls

@@ -242,6 +242,7 @@ class PlayerCubit extends Cubit<PlayerState> with WidgetsBindingObserver {
 
   void hide() {
     if (isClosed || state.isClosing) return;
+    _exitFullscreenOnStop();
     // Background playback must stop before the closing animation can run.
     pause();
     var mediaEvent = MediaEvent(
@@ -958,7 +959,8 @@ class PlayerCubit extends Cubit<PlayerState> with WidgetsBindingObserver {
       if (thumbnail != null && thumbnail.isNotEmpty) {
         final server = await db.getCurrentlySelectedServer();
         artworkUrl = invidiousImageUrl(thumbnail, server);
-        artworkHeaders = server.headersForUrl(artworkUrl);
+        artworkHeaders =
+            artworkUrl == null ? null : server.headersForUrl(artworkUrl);
       }
       return MediaItem(
           id: e.videoId,
@@ -985,6 +987,12 @@ class PlayerCubit extends Cubit<PlayerState> with WidgetsBindingObserver {
   void setSpeed(double d) {
     emit(state.copyWith(
         mediaCommand: MediaCommand(MediaCommandType.speed, value: d)));
+  }
+
+  void _exitFullscreenOnStop() {
+    if (state.fullScreenState == FullScreenState.fullScreen) {
+      setFullScreen(FullScreenState.notFullScreen);
+    }
   }
 
   void setFullScreen(FullScreenState fsState) {

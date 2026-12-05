@@ -73,6 +73,20 @@ Android client application for [invidious](https://invidious.io), the privacy fo
 - Stale-proof selector searches and channel load errors (out-of-order results ignored, retry instead of a hanging spinner)
 - Early seeks applied after setup and player sheets dismiss on Back first
 - Shared media URL helpers; audio sources validated and routed like video playback
+- Request coalescing for cached browse calls (shared in-flight work, stale-entry leak fix), session-revision guard on the browse cache so a login/logout mid-request cannot poison it, and search tabs rebuild when filters change
+- Invalid/empty/non-object video metadata becomes a clean service error keeping the real HTTP status instead of a TypeError/FormatException crash
+- Instance API calls refuse redirects that leave the selected Invidious instance (same-origin client); login, public-server list, SponsorBlock/DeArrow, dislikes, Imgur and server probes keep the plain client
+- Hardened Invidious image routing (server URL validated, unrecognised image origins omitted instead of fetched directly, recognised routes rebased onto the selected instance, same-origin and DeArrow kept)
+- Restored text selection in video descriptions (cached SelectableLinkify survives player updates) and selectable video title/author
+- Serialised subtitle-size saves so rapid changes persist in order
+- DASH toggle reflects the actual decoder format (a failed DASH source leaves progressive playback active while DASH is still preferred)
+- Brightness control returns to Android: the app releases its brightness override when Quick Settings opens, fullscreen is left, or screen controls are disabled
+- Preserve playback for videos with no seekable duration: seeks into a zero-duration source are dropped, and a saved resume position is not waited on forever
+- Ignore stale speed events: a setSpeed event whose value no longer matches the native rate is dropped instead of overwriting the saved speed
+- Audio-only download filenames no longer start with dots/spaces, so Android's audio index picks them up (Videre feee39e0)
+- Comments rebuild when the video, continuation, source or sort changes, instead of showing the previous video's comments (Videre 59225046)
+- Hiding the player exits fullscreen first, instead of leaving the app stuck in fullscreen (Videre e67826dc)
+- DeArrow enrichment is bounded to 10 s per feed/search/browse batch, so a stalled DeArrow lookup cannot hide usable uploads (Videre 2303c06b)
 
 ## Installation
 

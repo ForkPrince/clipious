@@ -56,7 +56,7 @@ void main() {
     ]) {
       final resolved = invidiousImageUrl(url, server);
       expect(resolved, 'https://instance.example/ggpht/avatar=s88');
-      expect(invidiousImageUrl(resolved, server), resolved);
+      expect(invidiousImageUrl(resolved!, server), resolved);
     }
   });
 
@@ -75,23 +75,74 @@ void main() {
     }
   });
 
-  test('external providers and lookalike hosts are not rewritten', () {
+  test('alternate Invidious image routes stay on the selected origin', () {
+    const selected = Server(url: 'http://selected.example:8080/invidious');
+    for (final path in [
+      '/vi/M7lc1UVf-VE/mqdefault.jpg',
+      '/ggpht/avatar=s88',
+      '/sb/i1/video/L2/M0.jpg',
+      '/s_p/id/image.jpg',
+      '/pl_c/id/image.jpg',
+      '/tvfilm_banner/id/image.jpg',
+    ]) {
+      for (final origin in [
+        'https://other-instance.example',
+        '//cdn.example'
+      ]) {
+        expect(invidiousImageUrl('$origin$path?sig=a%2Fb', selected),
+            '${selected.url}$path?sig=a%2Fb');
+      }
+    }
+    expect(
+        invidiousImageUrl(
+            'https://other-instance.example/vi_webp/video/default.webp',
+            selected),
+        '${selected.url}/vi/video/default.jpg');
+    // A recognised route rebases even from a lookalike host.
+    expect(
+        invidiousImageUrl(
+            'https://i.ytimg.com.evil.example/vi/id/default.jpg', server),
+        'https://instance.example/vi/id/default.jpg');
+  });
+
+  test('DeArrow retains its explicit independent thumbnail endpoint', () {
+    const url = 'https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=id';
+    expect(invidiousImageUrl(url, server), url);
+  });
+
+  test('unsupported third-origin metadata artwork is omitted', () {
     for (final url in [
-      'https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=id',
       'https://yt3.ggpht.com.evil.example/avatar',
+      'https://lh3.googleusercontent.com.evil.example/avatar',
       'https://evil.example/yt3.googleusercontent.com/avatar',
-      'https://i.ytimg.com.evil.example/vi/id/default.jpg',
-      'https://other-instance.example/ggpht/avatar',
+      'https://other-instance.example/prefix/ggpht/avatar',
+      'https://other-instance.example/login',
       'https://i.ytimg.com.evil.example/c_exp/id/file.webp',
       'https://i.ytimg.com/other/path.jpg',
       'file:///offline/thumbnail.jpg',
-      '',
       'http://[invalid',
     ]) {
-      expect(invidiousImageUrl(url, server), url, reason: url);
+      expect(invidiousImageUrl(url, server), isNull, reason: url);
     }
-    expect(invidiousImageUrl('//cdn.example/image.jpg', server),
-        'https://cdn.example/image.jpg');
+    expect(invidiousImageUrl('//cdn.example/image.jpg', server), isNull);
+    expect(invidiousImageUrl('', server), '');
+  });
+
+  test('invalid or official-YouTube server URLs resolve no image', () {
+    for (final base in [
+      'https://user@instance.example',
+      'https://instance.example?x=1',
+      'https://instance.example#frag',
+      'ftp://instance.example',
+      'https://www.youtube.com',
+      'https://i.ytimg.com',
+      'http://[invalid',
+      '',
+    ]) {
+      expect(invidiousImageUrl('https://yt3.ggpht.com/avatar', Server(url: base)),
+          isNull,
+          reason: base);
+    }
   });
 
   test('headers are scoped to the resolved origin', () {
@@ -101,9 +152,10 @@ void main() {
     );
     final proxied = invidiousImageUrl(
         'https://yt3.googleusercontent.com/avatar', authenticated);
-    expect(authenticated.headersForUrl(proxied), authenticated.customHeaders);
-    final external =
-        invidiousImageUrl('https://cdn.example/image.jpg', authenticated);
-    expect(authenticated.headersForUrl(external), isNull);
+    expect(authenticated.headersForUrl(proxied!), authenticated.customHeaders);
+    final external = invidiousImageUrl(
+        'https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=id',
+        authenticated);
+    expect(authenticated.headersForUrl(external!), isNull);
   });
 }

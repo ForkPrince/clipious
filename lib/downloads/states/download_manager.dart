@@ -281,6 +281,7 @@ class DownloadManagerCubit extends Cubit<DownloadManagerState> {
       partial = File('${target.path}.part');
       if (token.isCancelled || await target.exists()) return;
       final url = invidiousImageUrl(thumb, server);
+      if (url == null) return;
       await dio.download(url, partial.path,
           cancelToken: token,
           options: Options(

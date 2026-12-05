@@ -40,6 +40,7 @@ var _log = Logger('SettingsController');
 
 class SettingsCubit extends Cubit<SettingsState> {
   final AppCubit appCubit;
+  Future<void> _pendingSubtitleSize = Future<void>.value();
 
   SettingsCubit(super.initialState, this.appCubit) {
     onReady();
@@ -133,23 +134,12 @@ class SettingsCubit extends Cubit<SettingsState> {
     }
   }
 
-  Future<void> changeSubtitleSize({required bool increase}) async {
-    if (increase) {
-      await _setSubtitleSize(state.subtitleSize + 1);
-    } else {
-      if (state.subtitleSize > 1) {
-        await _setSubtitleSize(state.subtitleSize - 1);
-      }
-    }
-  }
+  Future<void> changeSubtitleSize({required bool increase}) =>
+      _updateSubtitleSize((current) =>
+          increase ? current + 1 : (current - 1).clamp(1.0, double.infinity));
 
-  Future<void> setSubtitleSize(int value) async {
-    if (value < 1) {
-      await _setSubtitleSize(1);
-    } else {
-      await _setSubtitleSize(value.toDouble());
-    }
-  }
+  Future<void> setSubtitleSize(int value) =>
+      _updateSubtitleSize((_) => value < 1 ? 1 : value.toDouble());
 
   Future<void> toggleRememberSubtitles(bool value) async {
     await setRememberSubtitles(value);
@@ -370,6 +360,19 @@ class SettingsCubit extends Cubit<SettingsState> {
 
   Future<void> setUseReturnYoutubeDislike(bool b) async =>
       await _set(useReturnYoutubeDislikeSettingName, b);
+
+  Future<void> _updateSubtitleSize(double Function(double) update) {
+    Future<void> save() async {
+      if (isClosed) return;
+      final size = update(state.subtitleSize);
+      await _setSubtitleSize(size);
+    }
+
+    // All subtitle controls share ordering, including a reopened dialog.
+    final saving = _pendingSubtitleSize.then((_) => save());
+    _pendingSubtitleSize = saving.catchError((Object _) {});
+    return saving;
+  }
 
   Future<void> _setSubtitleSize(double d) async =>
       await _set(subtitleSizeSettingName, d);

@@ -47,7 +47,7 @@ class VideoInfo extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (titleAndChannelInfo)
-            Text(
+            SelectableText(
               video.title ?? '',
               style: textTheme.titleLarge?.copyWith(color: colorScheme.primary),
               textAlign: TextAlign.start,
@@ -93,7 +93,8 @@ class VideoInfo extends StatelessWidget {
                         onTap: () => openChannel(context),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 8.0),
-                          child: Text(video.author ?? ''),
+                          child: SelectableText(video.author ?? '',
+                              onTap: () => openChannel(context)),
                         ))),
               ],
             ),

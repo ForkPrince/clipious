@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:clipious/globals.dart';
 import 'package:clipious/videos/models/db/dearrow_cache.dart';
 import 'package:clipious/videos/models/video.dart';
@@ -6,6 +8,17 @@ import 'package:json_annotation/json_annotation.dart';
 import '../../settings/models/db/settings.dart';
 
 part 'dearrow.g.dart';
+
+class _EnrichmentDeadline {
+  final _expired = Completer<void>();
+
+  bool get expired => _expired.isCompleted;
+
+  void expire() => _expired.complete();
+
+  Future<T?> wait<T>(Future<T> work) =>
+      Future.any<T?>([work, _expired.future.then<T?>((_) => null)]);
+}
 
 @JsonSerializable()
 class DeArrow {
@@ -113,26 +126,43 @@ class DeArrow {
 
   Map<String, dynamic> toJson() => _$DeArrowToJson(this);
 
-  static Future<List<Video>> processVideos(List<Video>? videos) async {
+  static Future<List<Video>> processVideos(List<Video>? videos,
+      {Duration? timeout}) async {
     var process = db.getSettings(dearrowSettingName)?.value == "true";
     if (videos != null && process && videos.isNotEmpty) {
       bool doThumbnails =
           db.getSettings(dearrowThumbnailsSettingName)?.value == "true";
       bool normalizeTitles =
           db.getSettings(dearrowNormalizeTitlesSettingName)?.value == "true";
-      List<Video> out = [];
-      const chunkSize = 8;
-      for (var i = 0; i < videos.length; i += chunkSize) {
-        var chunk = videos.sublist(
-            i, i + chunkSize > videos.length ? videos.length : i + chunkSize);
-        var processed = await Future.wait(
-            chunk.map((e) => _deArrowVideo(e, doThumbnails, normalizeTitles)));
-        out.addAll(processed);
-      }
-      return out;
+      final deadline = timeout == null ? null : _EnrichmentDeadline();
+      final pending = _processInChunks(
+          videos, doThumbnails, normalizeTitles, deadline);
+      if (deadline == null) return pending;
+      return pending.timeout(timeout!, onTimeout: () {
+        // Do not start lookups or cache writes for a retired batch.
+        // Transport requests already in progress may still return later.
+        deadline.expire();
+        return videos;
+      });
     } else {
       return videos ?? [];
     }
+  }
+
+  static Future<List<Video>> _processInChunks(List<Video> videos,
+      bool doThumbnails, bool normalizeTitles, _EnrichmentDeadline? deadline) async {
+    List<Video> out = [];
+    const chunkSize = 8;
+    for (var i = 0; i < videos.length; i += chunkSize) {
+      // A stalled chunk must not start lookups for the next one.
+      if (deadline?.expired == true) return videos;
+      var chunk = videos.sublist(
+          i, i + chunkSize > videos.length ? videos.length : i + chunkSize);
+      var processed = await Future.wait(chunk.map(
+          (e) => _deArrowVideo(e, doThumbnails, normalizeTitles, deadline)));
+      out.addAll(processed);
+    }
+    return out;
   }
 
   static Future<Video> processVideo(Video video) async {
@@ -142,11 +172,11 @@ class DeArrow {
         db.getSettings(dearrowThumbnailsSettingName)?.value == "true";
     bool normalizeTitles =
         db.getSettings(dearrowNormalizeTitlesSettingName)?.value == "true";
-    return _deArrowVideo(video, doThumbnails, normalizeTitles);
+    return _deArrowVideo(video, doThumbnails, normalizeTitles, null);
   }
 
-  static Future<Video> _deArrowVideo(
-      Video video, bool doThumbnails, bool normalizeTitles) async {
+  static Future<Video> _deArrowVideo(Video video, bool doThumbnails,
+      bool normalizeTitles, _EnrichmentDeadline? deadline) async {
     try {
       var cache = db.getDeArrowCache(video.videoId);
       if (cache != null && cache.isStale) cache = null;
@@ -169,7 +199,10 @@ class DeArrow {
         }
       }
 
-      var deArrow = await service.getDeArrow(video.videoId);
+      final lookup = service.getDeArrow(video.videoId);
+      var deArrow =
+          deadline == null ? await lookup : await deadline.wait(lookup);
+      if (deadline?.expired == true) return vid;
       if (deArrow != null) {
         vid = vid.copyWith(
             title:

@@ -58,7 +58,8 @@ class Thumbnail extends StatelessWidget {
                   // prevents later sizes from being tried.
                   final seen = <String>{};
                   final urls = candidates.where((url) {
-                    return seen.add(invidiousImageUrl(url, server.data!));
+                    final resolved = invidiousImageUrl(url, server.data!);
+                    return resolved != null && seen.add(resolved);
                   }).toList();
                   return BlocProvider(
                     key: ValueKey(
@@ -77,6 +78,12 @@ class Thumbnail extends StatelessWidget {
 
                         final url =
                             invidiousImageUrl(state.selected!, server.data!);
+                        if (url == null) {
+                          return _ErrorWidget(
+                              decoration: decoration,
+                              width: width,
+                              height: height);
+                        }
                         final source = images
                             ?.where((image) => image.url == state.selected)
                             .firstOrNull;

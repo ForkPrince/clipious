@@ -123,6 +123,9 @@ class AppCubit extends Cubit<AppState> {
   }
 
   void setServer(Server s) {
+    // Every login, logout and server switch funnels through here: drop any
+    // browsing work started under the previous session.
+    service.clearSessionCaches();
     emit(state.copyWith(server: s, firstIndex: 0));
   }
 

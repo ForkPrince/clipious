@@ -331,6 +331,17 @@ class VideoPlayerCubit extends MediaPlayerCubit<VideoPlayerState> {
 
     forwardEvent(event);
 
+    // An older native setSpeed request can complete after a newer choice
+    // or mode switch; drop it instead of overwriting the saved speed.
+    // Audio playback owns its own speed, so video setSpeed events are
+    // never applied while audio is playing.
+    final nativeValue = videoController?.videoPlayerController?.value;
+    if (event.betterPlayerEventType == BetterPlayerEventType.setSpeed &&
+        (player.state.isAudio ||
+            nativeValue?.speed != event.parameters?['speed'])) {
+      return;
+    }
+
     switch (event.betterPlayerEventType) {
       case BetterPlayerEventType.bufferingUpdate:
         EasyThrottle.throttle('video-buffering', const Duration(seconds: 1),
@@ -507,6 +518,14 @@ class VideoPlayerCubit extends MediaPlayerCubit<VideoPlayerState> {
     }
 
     if (!_isCurrentAttempt(generation, sourceIndex)) return;
+    // An unseekable source cannot acknowledge a saved resume position, so
+    // do not wait on it forever. Only clear on a known zero duration: a
+    // still-unknown (null) duration must keep waiting for the initial seek.
+    final nativeDuration =
+        videoController?.videoPlayerController?.value.duration;
+    if (nativeDuration != null && nativeDuration <= Duration.zero) {
+      _waitingForInitialSeek = false;
+    }
     if (setupError != null || _sourceFailurePending) {
       _sourceFailurePending = true;
       await _handleSourceFailure(generation, sourceIndex);
@@ -710,10 +729,18 @@ class VideoPlayerCubit extends MediaPlayerCubit<VideoPlayerState> {
   Future<void> seek(Duration position) async {
     final controller = videoController;
     final generation = _playbackGeneration;
-    if (controller?.videoPlayerController?.value.duration == null) {
+    final nativeDuration =
+        controller?.videoPlayerController?.value.duration;
+    if (nativeDuration == null) {
       // TV remote input can arrive before native source initialization. Apply
       // only the latest position once that source is ready.
       _pendingSeek = position;
+      return;
+    }
+    if (nativeDuration <= Duration.zero) {
+      // An unseekable source has no duration to seek into; drop the seek
+      // instead of seeking into it.
+      _pendingSeek = null;
       return;
     }
     _pendingSeek = null;
@@ -931,6 +958,12 @@ class VideoPlayerCubit extends MediaPlayerCubit<VideoPlayerState> {
 
   @override
   bool isUsingDash() {
+    final format = videoController?.betterPlayerDataSource?.videoFormat;
+    if (format == BetterPlayerVideoFormat.dash) return true;
+    // A failed DASH source can leave progressive playback active even while
+    // DASH remains the preference. Reflect that fallback so the toggle retries
+    // adaptive playback instead of silently disabling it for later videos.
+    if (format == BetterPlayerVideoFormat.other) return false;
     return settings.state.useDash;
   }
 

@@ -83,11 +83,27 @@ const maxPing = 9007199254740991;
 class Service {
   final log = Logger('Service');
   final Client httpClient;
+  // Instance API calls refuse redirects that would leave the selected
+  // instance. Anything addressed elsewhere (login, public-server list,
+  // SponsorBlock/DeArrow/dislikes/Imgur, arbitrary server probes) keeps
+  // using the plain client below.
+  late final Client _instanceHttpClient =
+      OriginScopedHttpClient(httpClient, sameOriginOnly: true);
   late final dashManifestResolver = DashManifestResolver(httpClient);
   final DateTime Function() _now;
   final Future<void> Function(Duration) _wait;
-  final _videoRequests = <String, Future<Response>>{};
+  final _getRequests = <String, Future<Response>>{};
   final _browseCache = <String, ({DateTime expires, Response response})>{};
+  int _sessionRevision = 0;
+
+  /// Drops in-flight and cached browsing work after a login, logout or
+  /// server switch, so a request started under the old session cannot
+  /// poison the browse cache or clear newer work.
+  void clearSessionCaches() {
+    _sessionRevision++;
+    _getRequests.clear();
+    _browseCache.clear();
+  }
 
   Service(
       {Client? httpClient,
@@ -116,13 +132,15 @@ class Service {
   }
 
   Future<Response> _sendGet(ServerRequest request) async {
-    var response = await httpClient.get(request.uri, headers: request.headers);
+    var response =
+        await _instanceHttpClient.get(request.uri, headers: request.headers);
     if (response.statusCode == 429) {
       final delay = _retryAfter(response);
       // A long server cooldown belongs in the UI, not a hidden retry loop.
       if (delay != null && delay <= const Duration(seconds: 2)) {
         if (delay > Duration.zero) await _wait(delay);
-        response = await httpClient.get(request.uri, headers: request.headers);
+        response = await _instanceHttpClient.get(request.uri,
+            headers: request.headers);
       }
     }
     return response;
@@ -131,27 +149,30 @@ class Service {
   Future<Response> _get(ServerRequest request,
       {bool cache = false, bool coalesce = false}) async {
     final key = request._cacheKey;
-    if (coalesce) {
-      // Share only the HTTP work. Each caller decodes and applies its settings.
-      return _videoRequests.putIfAbsent(
-          key,
-          () => _sendGet(request)
-                  .timeout(const Duration(seconds: 15))
-                  .whenComplete(() {
-                _videoRequests.remove(key);
-              }));
-    }
     if (cache) {
       _browseCache.removeWhere((_, entry) => !entry.expires.isAfter(_now()));
       final cached = _browseCache[key];
       if (cached != null) return cached.response;
     }
+    if (coalesce || cache) {
+      // Share only the HTTP work. Each caller decodes and applies its settings.
+      return _getRequests.putIfAbsent(key, () {
+        late final Future<Response> pending;
+        pending = _sendGet(request)
+            .timeout(const Duration(seconds: 15))
+            .whenComplete(() {
+          if (identical(_getRequests[key], pending)) _getRequests.remove(key);
+        });
+        return pending;
+      });
+    }
     return _sendGet(request);
   }
 
-  void _cacheBrowse(
-      ServerRequest request, Response response, Iterable results) {
-    if (results.isEmpty ||
+  void _cacheBrowse(ServerRequest request, Response response, Iterable results,
+      int revision) {
+    if (revision != _sessionRevision ||
+        results.isEmpty ||
         response.statusCode != 200 ||
         (response.headers['content-type'] ?? '')
             .toLowerCase()
@@ -307,12 +328,42 @@ class Service {
 
   void handleErrors(Response response) {}
 
+  Video _decodeVideoMetadata(Response response) {
+    InvidiousServiceError invalidMetadata() => InvidiousServiceError(
+          'The server returned incomplete or invalid video details. '
+          'Try again later or choose another server.',
+          statusCode: response.statusCode,
+        );
+
+    final Object? json;
+    try {
+      json = handleResponse(response);
+    } on InvidiousServiceError catch (error) {
+      if (response.statusCode < 200 ||
+          response.statusCode >= 300 ||
+          error.responseWasHtml) {
+        rethrow;
+      }
+      throw invalidMetadata();
+    }
+    // Empty responses are valid for mutations, but a video load requires an
+    // object. Keep its actual HTTP status so invalid data cannot grant a retry.
+    if (json is! Map<String, dynamic>) throw invalidMetadata();
+    try {
+      return Video.fromJson(json);
+    } on TypeError {
+      throw invalidMetadata();
+    } on FormatException {
+      throw invalidMetadata();
+    }
+  }
+
   Future<Video> getVideo(String videoId, {Server? serverOverride}) async {
     var req = await buildRequest(urlGetVideo,
         pathParams: {':id': videoId}, serverOverride: serverOverride);
     final response = await _get(req, coalesce: true);
 
-    var video = Video.fromJson(handleResponse(response));
+    var video = _decodeVideoMetadata(response);
     video = (await DeArrow.processVideos([video]))[0];
     video = video.copyWith(
         recommendedVideos:
@@ -386,6 +437,7 @@ class Service {
   }
 
   Future<List<Video>> getTrending({String? type}) async {
+    final revision = _sessionRevision;
     String countryCode = db.getSettings(browsingCountry)?.value ?? 'US';
     // parse.queryParameters['region'] = countryCode;
     Map<String, String>? query = {'region': countryCode};
@@ -399,17 +451,18 @@ class Service {
 
     Iterable i = handleResponse(response);
     var list = List<Video>.from(i.map((e) => Video.fromJson(e)));
-    _cacheBrowse(req, response, list);
+    _cacheBrowse(req, response, list, revision);
     list = (await postProcessVideos(list));
     return list;
   }
 
   Future<List<Video>> getPopular() async {
+    final revision = _sessionRevision;
     var req = await buildRequest(urlGetPopular);
     final response = await _get(req, cache: true);
     Iterable i = handleResponse(response);
     var list = List<Video>.from(i.map((e) => Video.fromJson(e)));
-    _cacheBrowse(req, response, list);
+    _cacheBrowse(req, response, list, revision);
     list = (await postProcessVideos(list)).cast();
     return list;
   }
@@ -420,6 +473,7 @@ class Service {
       SearchSortBy? sortBy,
       SearchDate date = SearchDate.any,
       SearchDuration duration = SearchDuration.any}) async {
+    final revision = _sessionRevision;
     String countryCode = db.getSettings(browsingCountry)?.value ?? 'US';
     final req = await buildRequest(urlSearch, query: {
       'q': query,
@@ -452,8 +506,11 @@ class Service {
       rethrow;
     }
     log.info(results);
-    _cacheBrowse(req, response,
-        [...results.videos, ...results.playlists, ...results.channels]);
+    _cacheBrowse(
+        req,
+        response,
+        [...results.videos, ...results.playlists, ...results.channels],
+        revision);
 
     results.videos = (await postProcessVideos(results.videos)).cast();
     return results;
@@ -600,7 +657,9 @@ class Service {
     final server = await db.getCurrentlySelectedServer();
     try {
       final req = await buildRequest(urlGetSubscriptions, authenticated: true);
-      final response = await _get(req);
+      // Startup must remain usable when the instance stalls. Bound the response
+      // before handling it so a late rejection cannot clear saved credentials.
+      final response = await _get(req).timeout(const Duration(seconds: 5));
       final subscriptions = handleResponse(response);
       if (subscriptions is! Iterable) {
         throw InvidiousServiceError(
@@ -616,6 +675,8 @@ class Service {
 
       final loggedOutServer = server.copyWith(authToken: null, sidCookie: null);
       await db.upsertServer(loggedOutServer);
+      // The session changed: drop any browsing work started under it.
+      clearSessionCaches();
       if (loggedOutServer.inUse) {
         try {
           await fileDb.useServer(loggedOutServer);
@@ -641,7 +702,8 @@ class Service {
     final req = await buildRequest(urlAddDeleteSubscriptions,
         pathParams: {":ucid": channelId}, authenticated: true);
 
-    final response = await httpClient.post(req.uri, headers: req.headers);
+    final response =
+        await _instanceHttpClient.post(req.uri, headers: req.headers);
     handleResponse(response);
     return true;
   }
@@ -651,7 +713,8 @@ class Service {
     final req = await buildRequest(urlAddDeleteSubscriptions,
         pathParams: {":ucid": channelId}, authenticated: true);
 
-    final response = await httpClient.delete(req.uri, headers: req.headers);
+    final response =
+        await _instanceHttpClient.delete(req.uri, headers: req.headers);
     handleResponse(response);
     return true;
   }
@@ -804,7 +867,7 @@ class Service {
 
     log.info(jsonEncode(body));
 
-    final response = await httpClient.post(req.uri,
+    final response = await _instanceHttpClient.post(req.uri,
         headers: req.headers, body: jsonEncode(body));
     Map<String, dynamic> playlist = handleResponse(response);
     return playlist['playlistId'] as String;
@@ -818,7 +881,7 @@ class Service {
       'videoId': videoId,
     };
 
-    final response = await httpClient.post(req.uri,
+    final response = await _instanceHttpClient.post(req.uri,
         headers: req.headers, body: jsonEncode(body));
     handleResponse(response);
   }
@@ -827,7 +890,8 @@ class Service {
     var req = await buildRequest(urlDeleteUserPlaylist,
         pathParams: {":id": playListId}, authenticated: true, forceJson: true);
 
-    final response = await httpClient.delete(req.uri, headers: req.headers);
+    final response =
+        await _instanceHttpClient.delete(req.uri, headers: req.headers);
     handleResponse(response);
   }
 
@@ -838,7 +902,8 @@ class Service {
         authenticated: true,
         forceJson: true);
 
-    final response = await httpClient.delete(req.uri, headers: req.headers);
+    final response =
+        await _instanceHttpClient.delete(req.uri, headers: req.headers);
     handleResponse(response);
   }
 
@@ -871,14 +936,16 @@ class Service {
     var req = await buildRequest(urlGetClearHistory,
         authenticated: true, forceJson: true);
 
-    final response = await httpClient.delete(req.uri, headers: req.headers);
+    final response =
+        await _instanceHttpClient.delete(req.uri, headers: req.headers);
     handleResponse(response);
   }
 
   Future<void> deleteFromUserHistory(String videoId) async {
     var req = await buildRequest(urlAddDeleteHistory,
         pathParams: {':id': videoId}, authenticated: true, forceJson: true);
-    final response = await httpClient.delete(req.uri, headers: req.headers);
+    final response =
+        await _instanceHttpClient.delete(req.uri, headers: req.headers);
     handleResponse(response);
   }
 
@@ -886,7 +953,8 @@ class Service {
     var req = await buildRequest(urlAddDeleteHistory,
         pathParams: {':id': videoId}, authenticated: true, forceJson: true);
 
-    final response = await httpClient.post(req.uri, headers: req.headers);
+    final response =
+        await _instanceHttpClient.post(req.uri, headers: req.headers);
     handleResponse(response);
   }
 
@@ -906,7 +974,8 @@ class Service {
           query: {'page': '1', 'max_results': '1'},
           authenticated: true,
           forceJson: true);
-      final response = await httpClient.get(req.uri, headers: req.headers);
+      final response =
+          await _instanceHttpClient.get(req.uri, headers: req.headers);
       if (response.statusCode == 404) {
         return false;
       }
@@ -923,7 +992,8 @@ class Service {
         authenticated: true,
         forceJson: true);
 
-    final response = await httpClient.get(req.uri, headers: req.headers);
+    final response =
+        await _instanceHttpClient.get(req.uri, headers: req.headers);
     Iterable i = handleResponse(response);
 
     return List<String>.from(i.map((e) => e as String));
@@ -934,7 +1004,8 @@ class Service {
     try {
       var req = await buildRequest(urlHideUnhideVideo,
           pathParams: {':id': videoId}, authenticated: true, forceJson: true);
-      final response = await httpClient.post(req.uri, headers: req.headers);
+      final response =
+          await _instanceHttpClient.post(req.uri, headers: req.headers);
       return response.statusCode >= 200 && response.statusCode < 300;
     } catch (_) {
       return false;
@@ -946,7 +1017,8 @@ class Service {
     try {
       var req = await buildRequest(urlHideUnhideVideo,
           pathParams: {':id': videoId}, authenticated: true, forceJson: true);
-      final response = await httpClient.delete(req.uri, headers: req.headers);
+      final response =
+          await _instanceHttpClient.delete(req.uri, headers: req.headers);
       return response.statusCode >= 200 && response.statusCode < 300;
     } catch (_) {
       return false;

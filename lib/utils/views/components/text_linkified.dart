@@ -9,7 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../globals.dart';
 import '../../models/timestamp_linkifier.dart';
 
-class TextLinkified extends StatelessWidget {
+class TextLinkified extends StatefulWidget {
   final String text;
   final Video? video;
   final PlayerCubit player;
@@ -18,17 +18,7 @@ class TextLinkified extends StatelessWidget {
       {super.key, required this.text, this.video, required this.player});
 
   @override
-  Widget build(BuildContext context) {
-    var colorScheme = Theme.of(context).colorScheme;
-    return SelectableLinkify(
-      text: text,
-      linkStyle: TextStyle(
-          color: colorScheme.primary, decoration: TextDecoration.none),
-      onOpen: (link) => openLink(context, link),
-      options: const LinkifyOptions(humanize: true, removeWww: true),
-      linkifiers: const [UrlLinkifier(), TimestampLinkifier()],
-    );
-  }
+  State<TextLinkified> createState() => _TextLinkifiedState();
 
   void openLink(BuildContext context, LinkableElement link) {
     if (link is UrlElement) {
@@ -65,5 +55,40 @@ class TextLinkified extends StatelessWidget {
         }
       }
     }
+  }
+}
+
+class _TextLinkifiedState extends State<TextLinkified> {
+  SelectableLinkify? _text;
+
+  @override
+  void didUpdateWidget(TextLinkified oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.text != oldWidget.text) _text = null;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _text = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    var colorScheme = Theme.of(context).colorScheme;
+    // Linkify creates new gesture recognizers on every build. Rebuilding the
+    // same paragraph would replace SelectableText's controller and erase an
+    // active selection when the surrounding player updates.
+    return _text ??= SelectableLinkify(
+      text: widget.text,
+      contextMenuBuilder: (context, editableTextState) =>
+          AdaptiveTextSelectionToolbar.editableText(
+              editableTextState: editableTextState),
+      linkStyle: TextStyle(
+          color: colorScheme.primary, decoration: TextDecoration.none),
+      onOpen: (link) => widget.openLink(context, link),
+      options: const LinkifyOptions(humanize: true, removeWww: true),
+      linkifiers: const [UrlLinkifier(), TimestampLinkifier()],
+    );
   }
 }
